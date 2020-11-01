@@ -56,6 +56,41 @@
  отправить запрос соседу, получить запрос от соседа, отправить значение соседу, получить значение от соседа. 
 Даже если сосед начнет раньше исполнять следующую итерацию, нас это не беспокоит: мы не будем рассматривать его запросы до того момента, пока мы сами не перейдем в следующую итерацию.
 
+## Рецепт переделки модели обучения на консенсус-версию
+1. Пишем async перед функцией обучения и передаем в нее агента консенсуса
+2. Находим место, где у модели обновляются веса:
+```python3
+for iteration in ...:
+  ...
+  grad = calc_gradient(w)
+  w -= alpha * grad
+  ...
+```
+И добавляем консенсус:
+```python3
+for iteration in ...:
+  ...
+  grad = calc_gradient(w)
+  w -= alpha * grad
+  w = await agent.new_round(w, agent_weight)
+  ...
+```
+3. Запускаем сеть и обучение:
+```python3
+consensus_shutdown = asyncio.Queue()
+consensus_network = ConsensusNetwork(topology, consensus_shutdown)
+agents = [ConsensusAgent(token, convergence_eps=1e-5) for token in consensus_network.tokens]
+for a in agents:
+  consensus_network.register_agent(a)
+# запуск корутин
+tasks = [asyncio.create_task(learn(X[a.token], y[a.token], a)) for a in agents]
+asyncio.create_task(consensus_network.serve())
+for coro in asyncio.as_completed(tasks):
+  learn_result = await coro
+await consensus_shutdown.put(SHUTDOWN)
+```
+4. Готово!
+
 ## Алгоритм взвешенного консенсуса на основе обычного консенсуса
 Пусть мы умеем строить консенсус для вычисления среднего значения в сети: 
 <img src="https://render.githubusercontent.com/render/math?math=\frac{1}{n}\sum_{i=1}^n x_i">.
